@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>坦克大战</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #87CEEB 0%, #98D8C8 50%, #7FB069 100%);
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            position: relative;
+            background: #000;
+            border: 5px solid #fff;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+        }
+
+        #gameCanvas {
+            display: block;
+            background: #4a7c3f;
+        }
+
+        #gameUI {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #fff;
+            font-size: 18px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+            z-index: 10;
+        }
+
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+            z-index: 100;
+        }
+
+        #startScreen h1, #gameOverScreen h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 3px 3px 6px rgba(255, 0, 0, 0.8);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        #startScreen p, #gameOverScreen p {
+            font-size: 20px;
+            margin: 10px 0;
+            text-align: center;
+        }
+
+        button {
+            margin-top: 30px;
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #ff4444;
+            color: #fff;
+            border: 3px solid #fff;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #ff6666;
+            transform: scale(1.1);
+            box-shadow: 0 0 20px rgba(255, 68, 68, 0.8);
+        }
+
+        #controls {
+            margin-top: 20px;
+            font-size: 16px;
+            line-height: 1.8;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div id="gameUI">
+            <div>分数: <span id="score">0</span></div>
+            <div>生命: <span id="lives">∞</span></div>
+            <div>关卡: <span id="level">1</span></div>
+            <div>敌人: <span id="enemies">5</span></div>
+            <div>老巢: <span id="baseStatus">完好</span> (<span id="baseHealth">10</span>/10)</div>
+        </div>
+        <div id="startScreen">
+            <h1>🚀 坦克大战</h1>
+            <p>准备好战斗了吗？</p>
+            <div id="controls">
+                <p><strong>控制方式：</strong></p>
+                <p>方向键 - 移动坦克</p>
+                <p>WASD - 控制炮管方向</p>
+                <p>空格键 - 发射子弹</p>
+                <p>消灭所有敌人进入下一关！</p>
+            </div>
+            <button onclick="startGame()">开始游戏</button>
+        </div>
+        <div id="gameOverScreen" class="hidden">
+            <h1 id="gameOverTitle">游戏结束</h1>
+            <p id="finalScore">最终分数: 0</p>
+            <p id="finalLevel">到达关卡: 1</p>
+            <button onclick="restartGame()">重新开始</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+
+        // 游戏状态
+        let gameState = 'start'; // start, playing, gameOver
+        let score = 0;
+        let lives = 3;
+        let level = 1;
+        let enemiesRemaining = 5;
+        
+        // 老巢（基地）
+        const base = {
+            x: canvas.width / 2,
+            y: canvas.height - 30,
+            width: 60,
+            height: 60,
+            health: 10, // 生命值，需要被打10次
+            maxHealth: 10,
+            destroyed: false
+        };
+
+        // 玩家坦克
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 90, // 初始位置在老巢上方
+            width: 40,
+            height: 40,
+            speed: 5,
+            angle: 0,
+            turretAngle: 0, // 炮管角度（独立于移动方向）
+            color: '#00ff00'
+        };
+
+        // 子弹数组
+        let bullets = [];
+        let enemyBullets = [];
+
+        // 敌人数组
+        let enemies = [];
+
+        // 按键状态
+        const keys = {};
+
+        // 爆炸效果
+        let explosions = [];
+
+        // 障碍物
+        let walls = [];
+
+        // 初始化障碍物
+        function initWalls() {
+            walls = [];
+            // 创建一些随机障碍物，但要避开老巢区域
+            for (let i = 0; i < 8; i++) {
+                let x, y;
+                let attempts = 0;
+                do {
+                    x = Math.random() * (canvas.width - 40);
+                    y = Math.random() * (canvas.height - 200) + 50; // 避开底部老巢区域
+                    attempts++;
+                } while (
+                    attempts < 50 && 
+                    (x < base.x + base.width / 2 + 20 && 
+                     x + 40 > base.x - base.width / 2 - 20 &&
+                     y < base.y + base.height / 2 + 20 &&
+                     y + 40 > base.y - base.height / 2 - 20)
+                );
+                
+                walls.push({
+                    x: x,
+                    y: y,
+                    width: 40,
+                    height: 40
+                });
+            }
+        }
+
+        // 初始化敌人
+        function initEnemies() {
+            enemies = [];
+            const enemyCount = 3 + level;
+            enemiesRemaining = enemyCount;
+            
+            for (let i = 0; i < enemyCount; i++) {
+                enemies.push({
+                    x: Math.random() * (canvas.width - 40),
+                    y: 50 + Math.random() * 150,
+                    width: 40,
+                    height: 40,
+                    speed: 1 + level * 0.3,
+                    angle: Math.random() * Math.PI * 2,
+                    color: '#ff0000',
+                    shootCooldown: 0,
+                    health: 1
+                });
+            }
+        }
+
+        // 绘制敌方坦克
+        function drawTank(x, y, angle, color) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            
+            // 坦克主体
+            ctx.fillStyle = color;
+            ctx.fillRect(-20, -20, 40, 40);
+            
+            // 坦克炮管
+            ctx.fillStyle = '#333';
+            ctx.fillRect(-3, -30, 6, 20);
+            
+            // 坦克细节
+            ctx.fillStyle = '#555';
+            ctx.fillRect(-15, -15, 30, 30);
+            
+            ctx.restore();
+        }
+
+        // 绘制玩家坦克（更帅的版本）
+        function drawPlayerTank(x, y, moveAngle, turretAngle) {
+            ctx.save();
+            ctx.translate(x, y);
+            
+            // 阴影效果
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetX = 3;
+            ctx.shadowOffsetY = 3;
+            
+            // 坦克履带（底层）
+            ctx.fillStyle = '#2d5016';
+            ctx.fillRect(-22, -18, 44, 8);
+            ctx.fillRect(-22, 10, 44, 8);
+            
+            // 坦克主体（渐变效果）
+            const gradient = ctx.createLinearGradient(-20, -20, 20, 20);
+            gradient.addColorStop(0, '#00ff88');
+            gradient.addColorStop(0.5, '#00cc66');
+            gradient.addColorStop(1, '#009944');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(-20, -20, 40, 40);
+            
+            // 坦克边框
+            ctx.strokeStyle = '#00ff00';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-20, -20, 40, 40);
+            
+            // 坦克装甲板细节
+            ctx.fillStyle = '#00aa55';
+            ctx.fillRect(-18, -18, 36, 6);
+            ctx.fillRect(-18, 12, 36, 6);
+            ctx.fillRect(-18, -6, 36, 12);
+            
+            // 坦克炮塔（圆形）
+            ctx.beginPath();
+            ctx.arc(0, 0, 15, 0, Math.PI * 2);
+            ctx.fillStyle = '#00ff66';
+            ctx.fill();
+            ctx.strokeStyle = '#00ff00';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            // 炮塔中心点
+            ctx.beginPath();
+            ctx.arc(0, 0, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#00cc44';
+            ctx.fill();
+            
+            // 炮管（独立角度，确保与子弹方向一致）
+            ctx.rotate(turretAngle);
+            // 炮管从中心向右绘制（因为 turretAngle=0 时子弹向右）
+            const barrelGradient = ctx.createLinearGradient(0, -4, 30, 4);
+            barrelGradient.addColorStop(0, '#666');
+            barrelGradient.addColorStop(0.5, '#333');
+            barrelGradient.addColorStop(1, '#111');
+            ctx.fillStyle = barrelGradient;
+            ctx.fillRect(0, -4, 30, 8);
+            
+            // 炮管高光
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.fillRect(0, -4, 30, 3);
+            
+            // 炮口（在炮管末端）
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(30, 0, 4, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+            
+            // 重置阴影
+            ctx.shadowColor = 'transparent';
+        }
+
+        // 绘制子弹
+        function drawBullet(x, y, color) {
+            // 子弹光晕效果
+            const gradient = ctx.createRadialGradient(x, y, 0, x, y, 8);
+            gradient.addColorStop(0, color);
+            if (color === '#ffff00') {
+                gradient.addColorStop(0.5, 'rgba(255, 255, 0, 0.5)');
+            } else {
+                gradient.addColorStop(0.5, 'rgba(255, 0, 255, 0.5)');
+            }
+            gradient.addColorStop(1, 'transparent');
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(x, y, 8, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 子弹主体
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 子弹高光
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+            ctx.beginPath();
+            ctx.arc(x - 2, y - 2, 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 绘制草坪背景
+        function drawGrassBackground() {
+            // 基础绿色
+            const baseGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            baseGradient.addColorStop(0, '#6B8E23');
+            baseGradient.addColorStop(0.5, '#7CB342');
+            baseGradient.addColorStop(1, '#558B2F');
+            ctx.fillStyle = baseGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 绘制草地纹理
+            ctx.fillStyle = 'rgba(76, 175, 80, 0.3)';
+            for (let i = 0; i < 200; i++) {
+                const x = Math.random() * canvas.width;
+                const y = Math.random() * canvas.height;
+                ctx.beginPath();
+                ctx.arc(x, y, 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            // 绘制网格线（更淡）
+            ctx.strokeStyle = 'rgba(76, 175, 80, 0.2)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < canvas.width; i += 40) {
+                ctx.beginPath();
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i, canvas.height);
+                ctx.stroke();
+            }
+            for (let i = 0; i < canvas.height; i += 40) {
+                ctx.beginPath();
+                ctx.moveTo(0, i);
+                ctx.lineTo(canvas.width, i);
+                ctx.stroke();
+            }
+        }
+
+        // 绘制老巢（基地）
+        function drawBase() {
+            if (base.destroyed) {
+                // 老巢被摧毁，显示废墟
+                ctx.fillStyle = '#333';
+                ctx.fillRect(base.x - base.width / 2, base.y - base.height / 2, base.width, base.height);
+                
+                // 绘制X标记
+                ctx.strokeStyle = '#ff0000';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.moveTo(base.x - base.width / 2, base.y - base.height / 2);
+                ctx.lineTo(base.x + base.width / 2, base.y + base.height / 2);
+                ctx.moveTo(base.x + base.width / 2, base.y - base.height / 2);
+                ctx.lineTo(base.x - base.width / 2, base.y + base.height / 2);
+                ctx.stroke();
+                return;
+            }
+            
+            // 老巢主体（砖块结构）
+            const baseGradient = ctx.createLinearGradient(
+                base.x - base.width / 2, base.y - base.height / 2,
+                base.x + base.width / 2, base.y + base.height / 2
+            );
+            baseGradient.addColorStop(0, '#8B4513');
+            baseGradient.addColorStop(0.5, '#A0522D');
+            baseGradient.addColorStop(1, '#654321');
+            ctx.fillStyle = baseGradient;
+            ctx.fillRect(base.x - base.width / 2, base.y - base.height / 2, base.width, base.height);
+            
+            // 老巢边框
+            ctx.strokeStyle = '#654321';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(base.x - base.width / 2, base.y - base.height / 2, base.width, base.height);
+            
+            // 绘制砖块纹理
+            ctx.strokeStyle = '#5D4037';
+            ctx.lineWidth = 2;
+            // 垂直线
+            ctx.beginPath();
+            ctx.moveTo(base.x, base.y - base.height / 2);
+            ctx.lineTo(base.x, base.y + base.height / 2);
+            ctx.stroke();
+            // 水平线
+            ctx.beginPath();
+            ctx.moveTo(base.x - base.width / 2, base.y);
+            ctx.lineTo(base.x + base.width / 2, base.y);
+            ctx.stroke();
+            
+            // 绘制星标（经典坦克大战的标志）
+            ctx.fillStyle = '#FFD700';
+            ctx.strokeStyle = '#FFA500';
+            ctx.lineWidth = 2;
+            ctx.save();
+            ctx.translate(base.x, base.y);
+            ctx.beginPath();
+            const starSize = 20;
+            for (let i = 0; i < 5; i++) {
+                const angle = (i * 4 * Math.PI / 5) - Math.PI / 2;
+                const x = Math.cos(angle) * starSize;
+                const y = Math.sin(angle) * starSize;
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            
+            // 老巢保护光效（闪烁）
+            const time = Date.now() / 200;
+            const alpha = 0.3 + Math.sin(time) * 0.2;
+            ctx.strokeStyle = `rgba(0, 255, 0, ${alpha})`;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(base.x - base.width / 2 - 2, base.y - base.height / 2 - 2, base.width + 4, base.height + 4);
+            
+            // 绘制生命值条
+            const barWidth = base.width;
+            const barHeight = 6;
+            const barX = base.x - base.width / 2;
+            const barY = base.y - base.height / 2 - 12;
+            
+            // 生命值条背景
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(barX, barY, barWidth, barHeight);
+            
+            // 生命值条（根据生命值比例显示）
+            const healthPercent = base.health / base.maxHealth;
+            const healthColor = healthPercent > 0.6 ? '#00ff00' : healthPercent > 0.3 ? '#ffff00' : '#ff0000';
+            ctx.fillStyle = healthColor;
+            ctx.fillRect(barX, barY, barWidth * healthPercent, barHeight);
+            
+            // 生命值条边框
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(barX, barY, barWidth, barHeight);
+        }
+
+        // 绘制障碍物
+        function drawWalls() {
+            walls.forEach(wall => {
+                // 砖块渐变
+                const wallGradient = ctx.createLinearGradient(wall.x, wall.y, wall.x + wall.width, wall.y + wall.height);
+                wallGradient.addColorStop(0, '#8B4513');
+                wallGradient.addColorStop(0.5, '#A0522D');
+                wallGradient.addColorStop(1, '#654321');
+                ctx.fillStyle = wallGradient;
+                ctx.fillRect(wall.x, wall.y, wall.width, wall.height);
+                
+                // 砖块边框
+                ctx.strokeStyle = '#654321';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(wall.x, wall.y, wall.width, wall.height);
+                
+                // 砖块纹理
+                ctx.strokeStyle = '#5D4037';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(wall.x + wall.width / 2, wall.y);
+                ctx.lineTo(wall.x + wall.width / 2, wall.y + wall.height);
+                ctx.stroke();
+            });
+        }
+
+        // 绘制爆炸效果
+        function drawExplosions() {
+            explosions.forEach((explosion, index) => {
+                const alpha = 1 - explosion.timer / explosion.duration;
+                const size = explosion.radius;
+                
+                // 外层爆炸
+                const outerGradient = ctx.createRadialGradient(
+                    explosion.x, explosion.y, 0,
+                    explosion.x, explosion.y, size
+                );
+                outerGradient.addColorStop(0, `rgba(255, 200, 0, ${alpha})`);
+                outerGradient.addColorStop(0.5, `rgba(255, 100, 0, ${alpha * 0.8})`);
+                outerGradient.addColorStop(1, `rgba(255, 0, 0, 0)`);
+                ctx.fillStyle = outerGradient;
+                ctx.beginPath();
+                ctx.arc(explosion.x, explosion.y, size, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 内层爆炸
+                const innerGradient = ctx.createRadialGradient(
+                    explosion.x, explosion.y, 0,
+                    explosion.x, explosion.y, size * 0.6
+                );
+                innerGradient.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+                innerGradient.addColorStop(1, `rgba(255, 200, 0, 0)`);
+                ctx.fillStyle = innerGradient;
+                ctx.beginPath();
+                ctx.arc(explosion.x, explosion.y, size * 0.6, 0, Math.PI * 2);
+                ctx.fill();
+                
+                explosion.timer++;
+                explosion.radius += 2;
+                
+                if (explosion.timer >= explosion.duration) {
+                    explosions.splice(index, 1);
+                }
+            });
+        }
+
+        // 创建爆炸
+        function createExplosion(x, y) {
+            explosions.push({
+                x: x,
+                y: y,
+                radius: 10,
+                timer: 0,
+                duration: 20
+            });
+        }
+
+        // 碰撞检测
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        // 检查与墙壁碰撞
+        function checkWallCollision(x, y, width, height) {
+            for (let wall of walls) {
+                if (x < wall.x + wall.width &&
+                    x + width > wall.x &&
+                    y < wall.y + wall.height &&
+                    y + height > wall.y) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // 玩家射击
+        function playerShoot() {
+            // 子弹从炮口位置发射（与炮管方向一致）
+            bullets.push({
+                x: player.x + Math.cos(player.turretAngle) * 30,
+                y: player.y + Math.sin(player.turretAngle) * 30,
+                vx: Math.cos(player.turretAngle) * 8,
+                vy: Math.sin(player.turretAngle) * 8,
+                color: '#ffff00'
+            });
+        }
+
+        // 敌人射击
+        function enemyShoot(enemy) {
+            const dx = player.x - enemy.x;
+            const dy = player.y - enemy.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const angle = Math.atan2(dy, dx);
+            
+            enemyBullets.push({
+                x: enemy.x + Math.cos(angle) * 25,
+                y: enemy.y + Math.sin(angle) * 25,
+                vx: Math.cos(angle) * 5,
+                vy: Math.sin(angle) * 5,
+                color: '#ff00ff'
+            });
+        }
+
+        // 更新玩家
+        function updatePlayer() {
+            let newX = player.x;
+            let newY = player.y;
+            let moved = false;
+            
+            // 方向键控制移动
+            if (keys['ArrowUp']) {
+                newY -= player.speed;
+                player.angle = -Math.PI / 2;
+                moved = true;
+            }
+            if (keys['ArrowDown']) {
+                newY += player.speed;
+                player.angle = Math.PI / 2;
+                moved = true;
+            }
+            if (keys['ArrowLeft']) {
+                newX -= player.speed;
+                player.angle = Math.PI;
+                moved = true;
+            }
+            if (keys['ArrowRight']) {
+                newX += player.speed;
+                player.angle = 0;
+                moved = true;
+            }
+            
+            // WASD控制炮管方向
+            if (keys['w'] || keys['W']) {
+                player.turretAngle = -Math.PI / 2;
+            }
+            if (keys['s'] || keys['S']) {
+                player.turretAngle = Math.PI / 2;
+            }
+            if (keys['a'] || keys['A']) {
+                player.turretAngle = Math.PI;
+            }
+            if (keys['d'] || keys['D']) {
+                player.turretAngle = 0;
+            }
+            
+            // 对角线方向
+            if ((keys['w'] || keys['W']) && (keys['a'] || keys['A'])) {
+                player.turretAngle = -Math.PI * 3 / 4;
+            }
+            if ((keys['w'] || keys['W']) && (keys['d'] || keys['D'])) {
+                player.turretAngle = -Math.PI / 4;
+            }
+            if ((keys['s'] || keys['S']) && (keys['a'] || keys['A'])) {
+                player.turretAngle = Math.PI * 3 / 4;
+            }
+            if ((keys['s'] || keys['S']) && (keys['d'] || keys['D'])) {
+                player.turretAngle = Math.PI / 4;
+            }
+            
+            // 边界检测，同时避免与老巢重叠
+            // 玩家坦克中心在(newX, newY)，碰撞盒是(newX-20, newY-20, 40, 40)
+            const playerLeft = newX - 20;
+            const playerRight = newX + 20;
+            const playerTop = newY - 20;
+            const playerBottom = newY + 20;
+            
+            const baseLeft = base.x - base.width / 2;
+            const baseRight = base.x + base.width / 2;
+            const baseTop = base.y - base.height / 2;
+            const baseBottom = base.y + base.height / 2;
+            
+            const baseCollision = !base.destroyed &&
+                playerRight > baseLeft &&
+                playerLeft < baseRight &&
+                playerBottom > baseTop &&
+                playerTop < baseBottom;
+            
+            if (newX >= 20 && newX <= canvas.width - 20 &&
+                newY >= 20 && newY <= canvas.height - 20 &&
+                !checkWallCollision(newX - 20, newY - 20, 40, 40) &&
+                !baseCollision) {
+                player.x = newX;
+                player.y = newY;
+            }
+        }
+
+        // 更新敌人
+        function updateEnemies() {
+            enemies.forEach((enemy, index) => {
+                // AI：优先攻击老巢，如果老巢被摧毁则攻击玩家
+                let targetX, targetY;
+                let targetDist;
+                
+                if (!base.destroyed) {
+                    // 计算到老巢的距离
+                    const baseDx = base.x - enemy.x;
+                    const baseDy = base.y - enemy.y;
+                    const baseDist = Math.sqrt(baseDx * baseDx + baseDy * baseDy);
+                    
+                    // 计算到玩家的距离
+                    const playerDx = player.x - enemy.x;
+                    const playerDy = player.y - enemy.y;
+                    const playerDist = Math.sqrt(playerDx * playerDx + playerDy * playerDy);
+                    
+                    // 如果老巢更近或者在射程内，优先攻击老巢
+                    if (baseDist < playerDist || baseDist < 400) {
+                        targetX = base.x;
+                        targetY = base.y;
+                        targetDist = baseDist;
+                    } else {
+                        targetX = player.x;
+                        targetY = player.y;
+                        targetDist = playerDist;
+                    }
+                } else {
+                    // 老巢被摧毁，只攻击玩家
+                    targetX = player.x;
+                    targetY = player.y;
+                    const dx = player.x - enemy.x;
+                    const dy = player.y - enemy.y;
+                    targetDist = Math.sqrt(dx * dx + dy * dy);
+                }
+                
+                const dx = targetX - enemy.x;
+                const dy = targetY - enemy.y;
+                
+                if (targetDist > 0) {
+                    enemy.angle = Math.atan2(dy, dx);
+                    
+                    const newX = enemy.x + Math.cos(enemy.angle) * enemy.speed;
+                    const newY = enemy.y + Math.sin(enemy.angle) * enemy.speed;
+                    
+                    // 边界和墙壁检测
+                    if (newX >= 20 && newX <= canvas.width - 20 &&
+                        newY >= 20 && newY <= canvas.height - 20 &&
+                        !checkWallCollision(newX - 20, newY - 20, 40, 40)) {
+                        enemy.x = newX;
+                        enemy.y = newY;
+                    } else {
+                        // 如果被阻挡，随机改变方向
+                        enemy.angle = Math.random() * Math.PI * 2;
+                    }
+                }
+                
+                // 敌人射击（攻击目标）
+                enemy.shootCooldown--;
+                if (enemy.shootCooldown <= 0 && targetDist < 400) {
+                    // 如果目标是老巢，直接朝老巢射击
+                    if (!base.destroyed && targetX === base.x && targetY === base.y) {
+                        const angle = Math.atan2(base.y - enemy.y, base.x - enemy.x);
+                        enemyBullets.push({
+                            x: enemy.x + Math.cos(angle) * 25,
+                            y: enemy.y + Math.sin(angle) * 25,
+                            vx: Math.cos(angle) * 5,
+                            vy: Math.sin(angle) * 5,
+                            color: '#ff00ff'
+                        });
+                    } else {
+                        enemyShoot(enemy);
+                    }
+                    enemy.shootCooldown = 60 + Math.random() * 60;
+                }
+            });
+        }
+
+        // 更新子弹
+        function updateBullets() {
+            // 玩家子弹
+            bullets.forEach((bullet, index) => {
+                bullet.x += bullet.vx;
+                bullet.y += bullet.vy;
+                
+                // 边界检测
+                if (bullet.x < 0 || bullet.x > canvas.width ||
+                    bullet.y < 0 || bullet.y > canvas.height) {
+                    bullets.splice(index, 1);
+                    return;
+                }
+                
+                // 检查与墙壁碰撞
+                if (checkWallCollision(bullet.x - 5, bullet.y - 5, 10, 10)) {
+                    createExplosion(bullet.x, bullet.y);
+                    bullets.splice(index, 1);
+                    return;
+                }
+                
+                // 检查与敌人碰撞
+                enemies.forEach((enemy, enemyIndex) => {
+                    if (Math.abs(bullet.x - enemy.x) < 25 &&
+                        Math.abs(bullet.y - enemy.y) < 25) {
+                        createExplosion(enemy.x, enemy.y);
+                        enemies.splice(enemyIndex, 1);
+                        bullets.splice(index, 1);
+                        score += 100;
+                        enemiesRemaining--;
+                        updateUI();
+                        
+                        if (enemiesRemaining === 0) {
+                            nextLevel();
+                        }
+                    }
+                });
+            });
+            
+            // 敌人子弹
+            enemyBullets.forEach((bullet, index) => {
+                bullet.x += bullet.vx;
+                bullet.y += bullet.vy;
+                
+                // 边界检测
+                if (bullet.x < 0 || bullet.x > canvas.width ||
+                    bullet.y < 0 || bullet.y > canvas.height) {
+                    enemyBullets.splice(index, 1);
+                    return;
+                }
+                
+                // 检查与墙壁碰撞
+                if (checkWallCollision(bullet.x - 5, bullet.y - 5, 10, 10)) {
+                    enemyBullets.splice(index, 1);
+                    return;
+                }
+                
+                // 检查与老巢碰撞
+                if (!base.destroyed &&
+                    bullet.x > base.x - base.width / 2 &&
+                    bullet.x < base.x + base.width / 2 &&
+                    bullet.y > base.y - base.height / 2 &&
+                    bullet.y < base.y + base.height / 2) {
+                    createExplosion(base.x, base.y);
+                    enemyBullets.splice(index, 1);
+                    
+                    // 减少老巢生命值
+                    base.health--;
+                    updateUI();
+                    
+                    // 如果生命值归零，摧毁老巢
+                    if (base.health <= 0) {
+                        base.destroyed = true;
+                        updateUI();
+                        // 老巢被摧毁，延迟游戏结束
+                        setTimeout(() => {
+                            if (base.destroyed) {
+                                gameOver();
+                            }
+                        }, 1000);
+                    }
+                    return;
+                }
+                
+                // 检查与玩家碰撞
+                if (Math.abs(bullet.x - player.x) < 25 &&
+                    Math.abs(bullet.y - player.y) < 25) {
+                    createExplosion(player.x, player.y);
+                    enemyBullets.splice(index, 1);
+                    
+                    // 如果老巢还在，可以无限复活
+                    if (!base.destroyed) {
+                        // 延迟复活，让爆炸效果显示
+                        setTimeout(() => {
+                            if (!base.destroyed && gameState === 'playing') {
+                                // 重置玩家位置和角度（在老巢上方，确保不重叠）
+                                player.x = base.x;
+                                player.y = base.y - base.height / 2 - 30;
+                                player.angle = 0;
+                                player.turretAngle = 0;
+                            }
+                        }, 500);
+                    } else {
+                        // 老巢被摧毁，游戏结束
+                        gameOver();
+                    }
+                }
+            });
+        }
+
+        // 下一关
+        function nextLevel() {
+            level++;
+            // 重置老巢（如果被摧毁）
+            if (base.destroyed) {
+                base.destroyed = false;
+            }
+            // 重置玩家位置（在老巢上方，确保不重叠）
+            player.x = base.x;
+            player.y = base.y - base.height / 2 - 30;
+            player.angle = 0;
+            player.turretAngle = 0;
+            updateUI();
+            initWalls();
+            initEnemies();
+            // 清除所有子弹
+            bullets = [];
+            enemyBullets = [];
+        }
+
+        // 更新UI
+        function updateUI() {
+            document.getElementById('score').textContent = score;
+            document.getElementById('lives').textContent = base.destroyed ? '0' : '∞';
+            document.getElementById('level').textContent = level;
+            document.getElementById('enemies').textContent = enemiesRemaining;
+            document.getElementById('baseStatus').textContent = base.destroyed ? '已摧毁' : '完好';
+            document.getElementById('baseStatus').style.color = base.destroyed ? '#ff0000' : '#00ff00';
+            document.getElementById('baseHealth').textContent = base.destroyed ? '0' : base.health;
+        }
+
+        // 游戏结束
+        function gameOver() {
+            gameState = 'gameOver';
+            const reason = base.destroyed ? '老巢被摧毁！' : '游戏结束';
+            document.getElementById('gameOverTitle').textContent = reason;
+            document.getElementById('finalScore').textContent = `最终分数: ${score}`;
+            document.getElementById('finalLevel').textContent = `到达关卡: ${level}`;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        // 游戏循环
+        function gameLoop() {
+            if (gameState !== 'playing') return;
+            
+            // 绘制草坪背景
+            drawGrassBackground();
+            
+            // 更新游戏对象
+            updatePlayer();
+            updateEnemies();
+            updateBullets();
+            
+            // 绘制游戏对象
+            drawWalls();
+            drawBase(); // 先绘制老巢，这样坦克可以在上面
+            drawPlayerTank(player.x, player.y, player.angle, player.turretAngle);
+            
+            enemies.forEach(enemy => {
+                drawTank(enemy.x, enemy.y, enemy.angle, enemy.color);
+            });
+            
+            bullets.forEach(bullet => {
+                drawBullet(bullet.x, bullet.y, bullet.color);
+            });
+            
+            enemyBullets.forEach(bullet => {
+                drawBullet(bullet.x, bullet.y, bullet.color);
+            });
+            
+            drawExplosions();
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 开始游戏
+        function startGame() {
+            gameState = 'playing';
+            score = 0;
+            lives = 3;
+            level = 1;
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            
+            // 重置老巢
+            base.destroyed = false;
+            base.x = canvas.width / 2;
+            base.y = canvas.height - 30;
+            
+            // 重置玩家位置和角度（在老巢上方，确保不重叠）
+            player.x = base.x;
+            player.y = base.y - base.height / 2 - 30; // 在老巢上方30像素
+            player.angle = 0;
+            player.turretAngle = 0;
+            
+            // 初始化游戏
+            initWalls();
+            initEnemies();
+            bullets = [];
+            enemyBullets = [];
+            explosions = [];
+            
+            updateUI();
+            gameLoop();
+        }
+
+        // 重新开始游戏
+        function restartGame() {
+            startGame();
+        }
+
+        // 键盘事件
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            
+            if (e.key === ' ' && gameState === 'playing') {
+                e.preventDefault();
+                playerShoot();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        // 初始化
+        updateUI();
+    </script>
+</body>
+</html>
+
