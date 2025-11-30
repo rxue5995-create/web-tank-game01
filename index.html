@@ -111,8 +111,9 @@
             touch-action: none;
         }
         
+        /* 只在游戏进行中且是移动设备时显示 */
         @media (max-width: 768px) {
-            #mobileControls {
+            #mobileControls.show {
                 display: block;
             }
         }
@@ -239,7 +240,7 @@
             justify-content: center;
             align-items: center;
             color: #fff;
-            z-index: 100;
+            z-index: 200;
         }
 
         #startScreen h1, #gameOverScreen h1 {
@@ -1206,6 +1207,14 @@
             document.getElementById('finalScore').textContent = `最终分数: ${score}`;
             document.getElementById('finalLevel').textContent = `到达关卡: ${level}`;
             gameOverScreen.classList.remove('hidden');
+            
+            // 隐藏移动端控制按钮
+            if (isMobile) {
+                const mobileControls = document.getElementById('mobileControls');
+                if (mobileControls) {
+                    mobileControls.classList.remove('show');
+                }
+            }
         }
 
         // 游戏循环
@@ -1253,6 +1262,14 @@
             level = 1;
             startScreen.classList.add('hidden');
             gameOverScreen.classList.add('hidden');
+            
+            // 显示移动端控制按钮（如果是移动设备）
+            if (isMobile) {
+                const mobileControls = document.getElementById('mobileControls');
+                if (mobileControls) {
+                    mobileControls.classList.add('show');
+                }
+            }
             
             // 重置老巢
             base.destroyed = false;
@@ -1394,16 +1411,22 @@
             setupMobileControls();
         }
         
-        // 防止移动端默认行为
+        // 防止移动端默认行为（只在游戏进行中）
         document.addEventListener('touchmove', (e) => {
-            if (e.target.closest('#mobileControls') || e.target.closest('#gameCanvas')) {
-                e.preventDefault();
+            // 允许开始界面和结束界面的触摸事件（按钮点击）
+            if (gameState === 'playing') {
+                if (e.target.closest('#mobileControls') || e.target.closest('#gameCanvas')) {
+                    e.preventDefault();
+                }
             }
         }, {passive: false});
         
         document.addEventListener('touchstart', (e) => {
-            if (e.target.closest('#mobileControls') || e.target.closest('#gameCanvas')) {
-                e.preventDefault();
+            // 允许开始界面和结束界面的触摸事件（按钮点击）
+            if (gameState === 'playing') {
+                if (e.target.closest('#mobileControls') || e.target.closest('#gameCanvas')) {
+                    e.preventDefault();
+                }
             }
         }, {passive: false});
 
