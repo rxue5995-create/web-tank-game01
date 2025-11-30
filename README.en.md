@@ -13,13 +13,22 @@ This is a classic tank battle game where players control a tank to eliminate all
 - 🗺️ **Diverse Terrain**: Brick walls, steel walls, grass, water and more
 - 🎨 **Pixel Style**: Classic 8-bit pixel art design
 - ⚡ **Smooth Experience**: 60FPS smooth gameplay
+- 📱 **Mobile Support**: Perfect adaptation for phones and tablets with touch controls
 
 ## 🎮 Controls
 
+### Desktop
 - **Arrow Keys** - Move tank
 - **WASD** - Control turret direction
 - **Spacebar** - Fire bullets
 - **P Key** - Pause/Resume game
+
+### Mobile
+- Use virtual buttons at the bottom of the screen
+- **Direction Pad** - Move tank
+- **WASD Area** - Control turret direction
+- **Fire Button** - Fire bullets
+- Game automatically adapts to mobile screen size
 
 ## 🚀 Quick Start
 
@@ -95,10 +104,17 @@ This is a classic tank battle game where players control a tank to eliminate all
 
 ### Browser Compatibility
 
+**Desktop:**
 - Chrome/Edge (Recommended)
 - Firefox
 - Safari
 - Other modern browsers
+
+**Mobile:**
+- iOS Safari (Recommended)
+- Android Chrome (Recommended)
+- Other mobile browsers
+- Supports both landscape and portrait modes
 
 ## 🤝 Contributing
 
